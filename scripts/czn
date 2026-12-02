@@ -1,0 +1,177 @@
+#!/usr/bin/env bash
+set -u
+
+# The game adapter is deliberately unavailable until verified against real resources.
+repo_default="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+repo="${CZN_REPO_DIR:-$repo_default}"
+# Installed wrapper records its source directory in an adjacent file.
+if [[ -z ${CZN_REPO_DIR:-} && -f ${BASH_SOURCE[0]}.repo ]]; then
+    IFS= read -r repo < "${BASH_SOURCE[0]}.repo" || exit 1
+fi
+dry=0
+
+help_text() {
+    cat <<'HELP'
+Использование: czn [--dry-run] [команда]
+  install      Установить русификатор (нужен проверенный адаптер)
+  update       Обновить русификатор
+  status       Состояние CLI и поддержки игры
+  repair       Восстановить установку русификатора
+  restore      Вернуть оригинальные ресурсы игры
+  doctor       Проверить локальные зависимости
+  self-update  Обновить CLI из локальной копии репозитория
+  uninstall    Удалить установленную оболочку CLI
+  core ...     Локальные операции с текстовыми снимками (Python CLI)
+  help         Справка
+Без команды открывается меню. --dry-run запрещает запись.
+HELP
+}
+
+game_unavailable() {
+    printf '%s\n' "Операция «$1» недоступна: адаптер игровых ресурсов не проверен."         'Игровые файлы не изменены. Shizuku/rish не вызываются.' >&2
+    return 3
+}
+
+doctor() {
+    local dep bad=0
+    for dep in bash python; do
+        if command -v "$dep" >/dev/null 2>&1; then
+            printf '%s: найден\n' "$dep"
+        else
+            printf '%s: не найден\n' "$dep"
+            bad=1
+        fi
+    done
+    if command -v rish >/dev/null 2>&1; then
+        printf '%s\n' 'rish: найден (не запускался)'
+    else
+        printf '%s\n' 'rish: не найден (не требуется для CLI)'
+    fi
+    printf 'Репозиторий: %s\n' "$repo"
+    if [[ ! -f "$repo/install.sh" ]]; then
+        printf '%s\n' 'Локальная копия репозитория не найдена.'
+        bad=1
+    fi
+    if (( ! bad )); then
+        if ! PYTHONPATH="$repo/src:$repo${PYTHONPATH:+:$PYTHONPATH}" python -B -c 'import czn_localizer' 2>/dev/null; then
+            printf '%s\n' 'Python core: недоступен'
+            bad=1
+        else
+            printf '%s\n' 'Python core: доступен'
+        fi
+    fi
+    printf '%s\n' 'Адаптер игры: не проверен'
+    return "$bad"
+}
+
+run_core() {
+    if (( dry )); then
+        printf '%s\n' 'Глобальный --dry-run недоступен для core; используйте поддерживаемый --dry-run конкретной команды.' >&2
+        return 2
+    fi
+    if [[ ! -f "$repo/src/czn_localizer/__main__.py" ]] || ! command -v python >/dev/null 2>&1; then
+        printf '%s\n' 'Локальное ядро Python недоступно. Выполните czn doctor.' >&2
+        return 1
+    fi
+    (
+        cd -- "$repo" || exit 1
+        PYTHONPATH="$repo/src${PYTHONPATH:+:$PYTHONPATH}" python -B -m czn_localizer "$@"
+    )
+}
+
+run_command() {
+    case "$1" in
+        install|update|repair|restore) game_unavailable "$1" ;;
+        status)
+            printf 'CLI: запущен\nРепозиторий: %s\n' "$repo"
+            printf '%s\n' 'Адаптер игры: не проверен' 'Статус установки игры: неизвестен (игра не проверялась)'
+            ;;
+        doctor) doctor ;;
+        self-update)
+            if [[ ! -f "$repo/install.sh" ]]; then
+                printf '%s\n' 'Локальный install.sh не найден.' >&2
+                return 1
+            fi
+            if (( dry )); then
+                printf 'DRY-RUN: обновление CLI из %s\n' "$repo"
+            else
+                if [[ -f ${BASH_SOURCE[0]}.repo ]]; then
+                    CZN_BIN_DIR="$(dirname -- "${BASH_SOURCE[0]}")" bash "$repo/install.sh"
+                else
+                    bash "$repo/install.sh"
+                fi
+            fi
+            ;;
+        uninstall)
+            local wrapper="${BASH_SOURCE[0]}"
+            if [[ ! -f "$wrapper.repo" || -L "$wrapper.repo" || -L "$wrapper" ]]; then
+                printf '%s\n' 'Эта копия не установлена через install.sh; удаление отменено.' >&2
+                return 1
+            fi
+            if (( dry )); then
+                printf 'DRY-RUN: удаление %s и %s.repo\n' "$wrapper" "$wrapper"
+            else
+                rm -- "$wrapper" "$wrapper.repo" || return 1
+                printf '%s\n' 'Оболочка CLI удалена. Игровые файлы и репозиторий сохранены.'
+            fi
+            ;;
+        help) help_text ;;
+        *) printf 'Неизвестная команда: %s\n' "$1" >&2; return 2 ;;
+    esac
+}
+
+menu() {
+    local choice
+    while true; do
+        cat <<'MENU'
+
+CZN — русификатор
+1. Установить
+2. Обновить
+3. Статус
+4. Исправить установку
+5. Восстановить оригинал
+6. Диагностика
+7. Обновить CLI
+8. Удалить CLI
+0. Выход
+MENU
+        printf 'Выберите номер: '
+        IFS= read -r choice || return 0
+        case "$choice" in
+            1) run_command install || : ;;
+            2) run_command update || : ;;
+            3) run_command status || : ;;
+            4) run_command repair || : ;;
+            5) run_command restore || : ;;
+            6) run_command doctor || : ;;
+            7) run_command self-update || : ;;
+            8) run_command uninstall && return 0 ;;
+            0) return 0 ;;
+            *) printf '%s\n' 'Некорректный номер.' ;;
+        esac
+    done
+}
+
+args=()
+for arg in "$@"; do
+    case "$arg" in
+        --dry-run) dry=1 ;;
+        --help|-h) args+=(help) ;;
+        --*) printf 'Неизвестный параметр: %s\n' "$arg" >&2; exit 2 ;;
+        *) args+=("$arg") ;;
+    esac
+done
+if [[ "${args[0]:-}" == core ]]; then
+    if (( ${#args[@]} == 1 )); then
+        run_core --help
+    else
+        run_core "${args[@]:1}"
+    fi
+else
+    case "${#args[@]}" in
+        0) menu ;;
+        1) run_command "${args[0]}" ;;
+        *) help_text >&2; exit 2 ;;
+    esac
+fi

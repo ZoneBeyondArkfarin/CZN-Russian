@@ -1,0 +1,8 @@
+{
+  "scene": "demo-001",
+  "speakers": [
+    {"id": "speaker-a", "line": "Hello, {player}!", "note": "A short test line."},
+    {"id": "speaker-b", "line": "We have 3 items <b>today</b>."}
+  ],
+  "damage": 42
+}

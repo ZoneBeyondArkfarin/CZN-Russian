@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "czn-russian"
+version = "0.1.0"
+description = "Offline, review-first localization resource tools for Chaos Zero Nightmare"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+czn-core = "czn_localizer.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
